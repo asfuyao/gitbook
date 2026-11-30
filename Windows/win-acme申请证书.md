@@ -91,3 +91,114 @@ C:\ProgramData\win-acme
 ### 手动更新
 
 * 手动执行刷新的命令：wacs.exe --renew，执行后会刷新所有证书
+
+## 阿里域名更新动态IP
+
+### 安装aliyun命令
+
+官网下载：[阿里云CLI-阿里云CLI-阿里云](https://help.aliyun.com/zh/cli/)
+
+### 配置
+
+配置：执行命令：`aliyun configure`，输入下面信息完成配置
+
+```shell
+Access Key Id []:前面步骤申请的Key Id
+Access Key Secret []:前面步骤申请的Key Secret
+Default Region Id []:随意填写
+Default Output Format [json]:默认
+Default Language [zh|en] en:默认
+```
+
+### 查询
+
+通过dns记录RecordId，命令`aliyun alidns DescribeDomainRecords --DomainName 域名 --RRKeyWord 记录名 --Type 类型`
+
+例子：`aliyun alidns DescribeDomainRecords --DomainName erpdev.top --RRKeyWord * --Type a`
+
+执行结果：
+
+```json
+{
+        "DomainRecords": {
+                "Record": [
+                        {
+                                "CreateTimestamp": 1705710682000,
+                                "DomainName": "erpdev.top",
+                                "LbaStatus": false,
+                                "Line": "default",
+                                "Locked": false,
+                                "RR": "*",
+                                "RecordId": "874251722730396672",
+                                "Status": "ENABLE",
+                                "TTL": 600,
+                                "Type": "A",
+                                "UpdateTimestamp": 1795982548530,
+                                "Value": "42.6.117.253",
+                                "Weight": 1
+                        }
+                ]
+        },
+        "PageNumber": 1,
+        "PageSize": 20,
+        "RequestId": "01A22B18-290F-51BD-B082-16B836A9F380",
+        "TotalCount": 1
+}
+```
+
+### 更新ip地址
+
+命令行：`aliyun alidns UpdateDomainRecord --RecordId xxxxxxxx --RR xxx.xx --Type A --Value xxx.xxx.xxx.xxx --TTL 600`
+
+powershell脚本：
+
+```powershell
+$ErrorActionPreference = "Stop"
+
+# 老版本 PowerShell / 老 Windows Server 必须显式开 TLS 1.2
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$Domain   = "域名" # 换成你的域名
+$RR       = "www" # 换成你的dns主机记录名，如：@、*、www
+$RecordId = "2126237733332085760"   # 换成你的真实 RecordId
+
+function Get-PublicIp {
+    $sources = @(
+        "https://4.ipw.cn",
+        "https://api-ipv4.ip.sb/ip",
+        "https://myip.ipip.net/s",
+        "https://api.ipify.org"
+    )
+    foreach ($u in $sources) {
+        try {
+            $r = (Invoke-RestMethod -Uri $u -TimeoutSec 10 -UseBasicParsing).ToString().Trim()
+            if ($r -match '^(\d{1,3}\.){3}\d{1,3}$') { return $r }
+            # myip.ipip.net 返回带文字，抽一下
+            if ($r -match '(\d{1,3}\.){3}\d{1,3}') { return $Matches[0] }
+        } catch {
+            Write-Warning "取 IP 失败: $u -> $($_.Exception.Message)"
+        }
+    }
+    return $null
+}
+
+$ip = Get-PublicIp
+if (-not $ip) {
+    Write-Host "$(Get-Date) 无法获取公网 IP，放弃更新"
+    exit 1
+}
+Write-Host "$(Get-Date) 当前公网 IP: $ip"
+
+$current = (aliyun alidns DescribeDomainRecordInfo --RecordId $RecordId | ConvertFrom-Json).Value
+Write-Host "DNS 现有值: $current"
+
+if ($ip -ne $current) {
+    aliyun alidns UpdateDomainRecord --RecordId $RecordId --RR $RR --Type A --Value $ip --TTL 600
+    Write-Host "$(Get-Date) 已更新 $RR.$Domain -> $ip"
+} else {
+    Write-Host "$(Get-Date) IP 未变化，无需更新"
+}
+```
+
+
+
